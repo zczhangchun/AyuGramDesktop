@@ -217,9 +217,7 @@ void HistoryStreamedDrafts::applyPrepared(
 			}
 		});
 	});
-	if (content.canStop) {
-		notifyStopChanged();
-	}
+	notifyStopChanged();
 }
 
 bool HistoryStreamedDrafts::update(
@@ -291,12 +289,22 @@ bool HistoryStreamedDrafts::stoppableFor(MsgId rootId) const {
 	return stoppableRandomId(rootId).has_value();
 }
 
+bool HistoryStreamedDrafts::hasActiveDraft(MsgId rootId) const {
+	if (!rootId) {
+		rootId = Data::ForumTopic::kGeneralId;
+	}
+	for (const auto &[randomId, draft] : _drafts) {
+		if (draft.rootId == rootId) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void HistoryStreamedDrafts::clearByRandomId(uint64 randomId) {
 	if (const auto draft = _drafts.take(randomId)) {
 		draft->message->destroy();
-		if (draft->canStop) {
-			notifyStopChanged();
-		}
+		notifyStopChanged();
 	}
 	if (_drafts.empty()) {
 		scheduleDestroy();
@@ -350,11 +358,8 @@ bool HistoryStreamedDrafts::hasFor(not_null<HistoryItem*> item) const {
 void HistoryStreamedDrafts::applyItemRemoved(not_null<HistoryItem*> item) {
 	for (auto i = begin(_drafts); i != end(_drafts); ++i) {
 		if (i->second.message == item) {
-			const auto stoppable = i->second.canStop;
 			_drafts.erase(i);
-			if (stoppable) {
-				notifyStopChanged();
-			}
+			notifyStopChanged();
 			if (_drafts.empty()) {
 				scheduleDestroy();
 			}
@@ -452,11 +457,8 @@ HistoryItem *HistoryStreamedDrafts::adoptIncoming(
 		return nullptr;
 	}
 	const auto item = best->second.message.get();
-	const auto stoppable = best->second.canStop;
 	_drafts.erase(best);
-	if (stoppable) {
-		notifyStopChanged();
-	}
+	notifyStopChanged();
 
 	item->setRealId(data.vid().v);
 	if (const auto topic = item->topic()) {
@@ -476,12 +478,12 @@ HistoryItem *HistoryStreamedDrafts::adoptIncoming(
 
 void HistoryStreamedDrafts::check() {
 	auto closest = crl::time();
-	auto stoppable = false;
+	auto removed = false;
 	const auto now = crl::now();
 	for (auto i = begin(_drafts); i != end(_drafts);) {
 		if (now - i->second.updated >= kClearTimeout) {
 			const auto message = i->second.message;
-			stoppable = stoppable || i->second.canStop;
+			removed = true;
 			i = _drafts.erase(i);
 			message->destroy();
 		} else {
@@ -491,7 +493,7 @@ void HistoryStreamedDrafts::check() {
 			++i;
 		}
 	}
-	if (stoppable) {
+	if (removed) {
 		notifyStopChanged();
 	}
 	if (closest) {

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_compose_controls.h"
 
+#include "history/view/controls/compose_inline_images.h"
+
 #include "base/call_delayed.h"
 #include "base/event_filter.h"
 #include "base/options.h"
@@ -1275,6 +1277,7 @@ ComposeControls::ComposeControls(
 		_st.field,
 		Ui::InputField::Mode::MultiLine,
 		tr::lng_message_ph()))
+, _inlineImages(std::make_unique<Controls::InlineImagesStrip>(_wrap.get()))
 , _richDraftPreview(std::make_unique<Controls::RichDraftPreview>(
 	_wrap.get(),
 	_session,
@@ -1504,6 +1507,7 @@ void ComposeControls::updateShortcutId(BusinessShortcutId shortcutId) {
 }
 
 void ComposeControls::setHistory(SetHistoryArgs &&args) {
+	clearInlineImages();
 	_showSlowmodeError = std::move(args.showSlowmodeError);
 	_showScheduleSendError = std::move(args.showScheduleSendError);
 	_sendActionFactory = std::move(args.sendActionFactory);
@@ -2729,6 +2733,14 @@ void ComposeControls::show() {
 }
 
 void ComposeControls::init() {
+	if (_inlineImages) {
+		_inlineImages->changed() | rpl::on_next([=] {
+			updateHeight();
+			updateControlsGeometry(_wrap->size());
+			updateSendButtonType();
+			_hasSendText = hasVisibleSendText() || hasInlineImages();
+		}, _wrap->lifetime());
+	}
 	if (_attachToggle) {
 		_attachToggle->setAccessibleName(tr::lng_attach(tr::now));
 	}
@@ -5048,10 +5060,21 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		_fieldDisabled->moveToLeft(left, fieldTop);
 	}
 
+	const auto inlineImagesHeight = _inlineImages
+		? _inlineImages->desiredHeight()
+		: 0;
+	if (_inlineImages && inlineImagesHeight > 0) {
+		_inlineImages->setGeometry(
+			0,
+			fieldTop - _st.padding.top() - inlineImagesHeight,
+			size.width(),
+			inlineImagesHeight);
+	}
+
 	_header->resizeToWidth(size.width());
 	_header->moveToLeft(
 		0,
-		fieldTop - _st.padding.top() - _header->height());
+		fieldTop - _st.padding.top() - inlineImagesHeight - _header->height());
 
 	auto right = 0;
 	if (_starsReaction) {
@@ -5449,7 +5472,33 @@ bool ComposeControls::hasVisibleSendText() const {
 }
 
 bool ComposeControls::hasSendableContent() const {
-	return hasVisibleSendText() || shouldShowRichDraftPreview();
+	return hasVisibleSendText()
+		|| shouldShowRichDraftPreview()
+		|| hasInlineImages();
+}
+
+bool ComposeControls::tryAddInlineImages(Ui::PreparedList &list) {
+	if (!_inlineImages || isEditingMessage()) {
+		return false;
+	}
+	return _inlineImages->addImages(list);
+}
+
+bool ComposeControls::hasInlineImages() const {
+	return _inlineImages && !_inlineImages->empty();
+}
+
+std::shared_ptr<Ui::PreparedBundle> ComposeControls::takeInlineImagesBundle(
+		TextWithTags &&caption) {
+	return _inlineImages
+		? _inlineImages->takeBundle(std::move(caption))
+		: nullptr;
+}
+
+void ComposeControls::clearInlineImages() {
+	if (_inlineImages) {
+		_inlineImages->clear();
+	}
 }
 
 bool ComposeControls::hideExtraButtons() const {
@@ -5801,6 +5850,7 @@ int ComposeControls::composeFieldHeight() const {
 
 void ComposeControls::updateHeight() {
 	const auto height = (_header->isDisplayed() ? _header->height() : 0)
+		+ (_inlineImages ? _inlineImages->desiredHeight() : 0)
 		+ _st.padding.top()
 		+ composeFieldHeight()
 		+ _st.padding.bottom();

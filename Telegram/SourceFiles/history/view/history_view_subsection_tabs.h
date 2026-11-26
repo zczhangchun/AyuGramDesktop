@@ -77,6 +77,7 @@ private:
 		Dialogs::BadgesState badges;
 		DocumentId iconId = 0;
 		QString name;
+		bool replying = false;
 
 		friend inline auto operator<=>(
 			const Item &,

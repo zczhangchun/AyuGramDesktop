@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/file_utilities.h"
 #include "core/mime_type.h"
 #include "history/view/history_view_draw_to_reply.h"
+#include "history/view/controls/compose_inline_images.h"
 #include "history/view/controls/history_view_rich_draft_preview.h"
 #include "ui/emoji_config.h"
 #include "ui/chat/attach/attach_prepare.h"
@@ -352,6 +353,7 @@ HistoryWidget::HistoryWidget(
 	st::historyComposeField,
 	Ui::InputField::Mode::MultiLine,
 	tr::lng_message_ph())
+, _inlineImages(std::make_unique<HistoryView::Controls::InlineImagesStrip>(this))
 , _richDraftPreview(std::make_unique<HistoryView::Controls::RichDraftPreview>(
 	this,
 	&session(),
@@ -678,6 +680,12 @@ HistoryWidget::HistoryWidget(
 	updateFieldSubmitSettings();
 
 	_field->hide();
+	if (_inlineImages) {
+		_inlineImages->changed() | rpl::on_next([=] {
+			updateControlsGeometry();
+			updateSendButtonType();
+		}, lifetime());
+	}
 	_richDraftPreview->hide();
 	_send->hide();
 	_unblock->hide();
@@ -2260,6 +2268,9 @@ void HistoryWidget::orderWidgets() {
 	_aiButton->raise();
 	_sendAsFile->raise();
 	_expand->raise();
+	if (_inlineImages) {
+		_inlineImages->raise();
+	}
 	_richDraftPreview->raise();
 	_discardRichDraft->raise();
 	_topBars->raise();
@@ -3176,6 +3187,9 @@ void HistoryWidget::showHistory(
 	}
 
 	_highlighter.clear();
+	if (_inlineImages) {
+		_inlineImages->clear();
+	}
 	controller()->sendingAnimation().clear();
 	_topToast.hide(anim::type::instant);
 	_hiddenSenderTooltip.hide();
@@ -5813,6 +5827,13 @@ void HistoryWidget::send(Api::SendOptions options) {
 	} else if (_editMsgId) {
 		saveEditMessage({});
 		return;
+	} else if (_inlineImages && !_inlineImages->empty()) {
+		auto caption = _field->getTextWithAppliedMarkdown();
+		if (auto bundle = _inlineImages->takeBundle(std::move(caption))) {
+			clearFieldText();
+			sendingFilesConfirmed(std::move(bundle), options);
+		}
+		return;
 	} else if (const auto page = shownRichMessage()) {
 		sendRichDraft(page, options);
 		return;
@@ -7417,7 +7438,9 @@ bool HistoryWidget::fieldHasSendText() const {
 }
 
 bool HistoryWidget::hasSendableContent() const {
-	return fieldHasSendText() || shouldShowRichDraftPreview();
+	return fieldHasSendText()
+		|| shouldShowRichDraftPreview()
+		|| (_inlineImages && !_inlineImages->empty());
 }
 
 bool HistoryWidget::hideExtraButtons() const {
@@ -7665,6 +7688,22 @@ void HistoryWidget::moveFieldControls() {
 	_fieldBarCancel->moveToRight(
 		0,
 		_field->y() - st::historySendPadding - _fieldBarCancel->height());
+	const auto hasReplyBar = (_editMsgId
+		|| replyTo()
+		|| readyToForward()
+		|| _previewDrawPreview
+		|| _suggestOptions);
+	const auto replyBarHeight = hasReplyBar ? st::historyReplyHeight : 0;
+	const auto inlineImagesHeight = _inlineImages
+		? _inlineImages->desiredHeight()
+		: 0;
+	if (_inlineImages && inlineImagesHeight > 0) {
+		_inlineImages->setGeometryToLeft(
+			0,
+			_field->y() - st::historySendPadding - replyBarHeight - inlineImagesHeight,
+			width(),
+			inlineImagesHeight);
+	}
 	if (_inlineResults) {
 		_inlineResults->moveBottom(_field->y() - st::historySendPadding);
 	}
@@ -8016,6 +8055,9 @@ bool HistoryWidget::confirmSendingFiles(
 		return false;
 	} else if (!_peer || showSendingFilesError(list)) {
 		return false;
+	} else if (_inlineImages && _inlineImages->addImages(list)) {
+		_field->setFocus();
+		return true;
 	}
 
 	const auto cursor = _field->textCursor();
@@ -8673,6 +8715,9 @@ void HistoryWidget::updateHistoryGeometry(
 			|| _previewDrawPreview
 			|| _suggestOptions) {
 			newScrollHeight -= st::historyReplyHeight;
+		}
+		if (_inlineImages) {
+			newScrollHeight -= _inlineImages->desiredHeight();
 		}
 		if (_kbShown) {
 			newScrollHeight -= _kbScroll->height();

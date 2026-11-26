@@ -28,6 +28,7 @@ struct SubsectionTab {
 	TextWithEntities text;
 	std::shared_ptr<DynamicImage> userpic;
 	Dialogs::BadgesState badges;
+	bool replying = false;
 };
 
 struct SubsectionTabs {

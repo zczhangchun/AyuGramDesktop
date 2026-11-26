@@ -2076,6 +2076,9 @@ bool ChatWidget::confirmSendingFiles(
 		return true;
 	} else if (showSendingFilesError(list)) {
 		return false;
+	} else if (_composeControls->tryAddInlineImages(list)) {
+		_composeControls->focus();
+		return true;
 	}
 
 	auto box = Box<SendFilesBox>(
@@ -2337,6 +2340,10 @@ Api::SendAction ChatWidget::prepareSendAction(
 }
 
 void ChatWidget::send() {
+	if (_composeControls->hasInlineImages()) {
+		send({});
+		return;
+	}
 	if (_composeControls->getTextWithAppliedMarkdown().text.isEmpty()) {
 		if (const auto page = _composeControls->shownRichMessage()) {
 			sendRichDraft(page, {});
@@ -2374,6 +2381,14 @@ void ChatWidget::sendVoice(const ComposeControls::VoiceToSend &data) {
 }
 
 void ChatWidget::send(Api::SendOptions options) {
+	if (_composeControls->hasInlineImages()) {
+		auto caption = _composeControls->getTextWithAppliedMarkdown();
+		if (auto bundle = _composeControls->takeInlineImagesBundle(std::move(caption))) {
+			_composeControls->setText({});
+			sendingFilesConfirmed(std::move(bundle), options);
+		}
+		return;
+	}
 	if (const auto page = _composeControls->shownRichMessage()) {
 		sendRichDraft(page, options);
 		return;

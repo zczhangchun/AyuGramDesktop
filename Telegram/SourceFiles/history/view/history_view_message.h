@@ -469,6 +469,9 @@ private:
 	[[nodiscard]] bool isCommentsRootView() const;
 
 	[[nodiscard]] bool displayFastShare() const;
+	[[nodiscard]] bool displayQuickCopyActions() const;
+	[[nodiscard]] ClickHandlerPtr createCopyTextLink() const;
+	[[nodiscard]] ClickHandlerPtr createCopyShotLink() const;
 	[[nodiscard]] bool displayGoToOriginal() const;
 	[[nodiscard]] ClickHandlerPtr fastReplyLink() const;
 	[[nodiscard]] ClickHandlerPtr prepareRightActionLink() const;

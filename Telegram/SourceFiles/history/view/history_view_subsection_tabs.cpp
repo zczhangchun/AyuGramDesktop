@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "base/qt/qt_key_modifiers.h"
+#include "boxes/peers/edit_forum_topic_box.h"
 #include "core/shortcuts.h"
 #include "core/ui_integration.h"
 #include "data/data_changes.h"
@@ -17,12 +18,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
+#include "data/data_send_action.h"
 #include "data/data_session.h"
 #include "data/data_thread.h"
 #include "data/data_user.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "dialogs/dialogs_main_list.h"
 #include "history/history.h"
+#include "history/history_streamed_drafts.h"
+#include "history/view/history_view_send_action.h"
 #include "lang/lang_keys.h"
 #include "main/main_session_settings.h"
 #include "main/main_session.h"
@@ -31,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_image.h"
 #include "ui/dynamic_thumbnails.h"
 #include "ui/effects/ripple_animation.h"
+#include "ui/painter.h"
 #include "ui/text/text_utilities.h"
 #include "ui/ui_utility.h"
 #include "ui/widgets/buttons.h"
@@ -45,6 +50,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
 #include "styles/style_chat.h"
+#include "styles/style_menu_icons.h"
 
 namespace HistoryView {
 namespace {
@@ -303,10 +309,62 @@ void SubsectionTabs::setupVertical(not_null<QWidget*> parent) {
 	toggle->setIconOverride(
 		&st::chatTabsToggleIconLeft,
 		&st::chatTabsToggleIconLeftOver);
+	toggle->resize(toggle->height(), toggle->height());
 	toggle->setClickedCallback([=] {
 		toggleModes();
 	});
-	toggle->move(0, 0);
+
+	Ui::AbstractButton *newChatBtn = nullptr;
+	if (const auto forum = _history->peer->forum();
+			forum && _history->peer->canCreateTopics()) {
+		newChatBtn = Ui::CreateChild<Ui::AbstractButton>(_vertical);
+		newChatBtn->show();
+		newChatBtn->setClickedCallback([=] {
+			if (const auto f = _history->peer->forum()) {
+				if (f->bot()) {
+					if (const auto topic = f->reserveNewBotTopic()) {
+						auto params = Window::SectionShow();
+						params.way = Window::SectionShow::Way::ClearStack;
+						params.animated = anim::type::instant;
+						_controller->showThread(topic, ShowAtUnreadMsgId, params);
+					}
+				} else {
+					_controller->show(Box(NewForumTopicBox, _controller, _history));
+				}
+			}
+		});
+		newChatBtn->paintRequest() | rpl::on_next([=](QRect clip) {
+			auto p = QPainter(newChatBtn);
+			const auto pill = newChatBtn->rect().marginsRemoved(
+				QMargins(
+					style::ConvertScale(6),
+					style::ConvertScale(3),
+					style::ConvertScale(2),
+					style::ConvertScale(3)));
+			if (newChatBtn->isOver()) {
+				PainterHighQualityEnabler hq(p);
+				p.setPen(Qt::NoPen);
+				p.setBrush(st::windowBgOver);
+				p.drawRoundedRect(
+					pill,
+					style::ConvertScale(8),
+					style::ConvertScale(8));
+			}
+			const auto &icon = st::menuIconEdit;
+			const auto iconX = pill.left() + style::ConvertScale(6);
+			const auto iconY = (newChatBtn->height() - icon.height()) / 2;
+			icon.paint(p, iconX, iconY, newChatBtn->width(), st::windowFg->c);
+			p.setPen(st::windowFg);
+			p.setFont(st::chatTabsVertical.nameStyle.font);
+			const auto labelX = iconX + icon.width() + style::ConvertScale(6);
+			const auto labelW = std::max(0, pill.right() - labelX - style::ConvertScale(4));
+			p.drawText(
+				QRect(labelX, 0, labelW, newChatBtn->height()),
+				Qt::AlignVCenter | Qt::AlignLeft,
+				QString::fromUtf8("新聊天"));
+		}, newChatBtn->lifetime());
+	}
+
 	const auto scroll = Ui::CreateChild<Ui::ScrollArea>(
 		_vertical,
 		st::chatTabsScroll);
@@ -325,13 +383,17 @@ void SubsectionTabs::setupVertical(not_null<QWidget*> parent) {
 	shadow->setAttribute(Qt::WA_TransparentForMouseEvents);
 
 	_vertical->resize(
-		std::max(toggle->width(), slider->width()),
+		std::max(st::chatTabsVertical.width, slider->width()),
 		_vertical->height());
 
 	_vertical->sizeValue(
 	) | rpl::on_next([=](QSize size) {
 		const auto toggleh = toggle->height();
 		const auto width = size.width();
+		toggle->moveToRight(0, 0, width);
+		if (newChatBtn) {
+			newChatBtn->setGeometry(0, 0, std::max(0, width - toggle->width()), toggleh);
+		}
 		scroll->setGeometry(0, toggleh, width, size.height() - toggleh);
 		shadow->setGeometry(0, toggleh, width, st::lineWidth);
 	}, scroll->lifetime());
@@ -555,7 +617,7 @@ void SubsectionTabs::startFillingSlider(
 					});
 				} else {
 					sections.push_back({
-						.text = topic->titleWithIcon(),
+						.text = { item.name },
 					});
 				}
 			} else if (const auto sublist = item.thread->asSublist()) {
@@ -598,6 +660,7 @@ void SubsectionTabs::startFillingSlider(
 			}
 			auto &section = sections.back();
 			section.badges = item.badges;
+			section.replying = item.replying;
 		}
 		*cache = std::move(updated);
 
@@ -915,6 +978,22 @@ void SubsectionTabs::track() {
 	} else {
 		Unexpected("Peer in SubsectionTabs::track.");
 	}
+
+	session().data().sendActionManager().animationUpdated(
+	) | rpl::filter([=](const Data::SendActionManager::AnimationUpdate &update) {
+		return update.textUpdated
+			&& (update.thread->owningHistory() == _history);
+	}) | rpl::on_next([=] {
+		scheduleRefresh();
+	}, _lifetime);
+
+	session().changes().historyUpdates(
+		Data::HistoryUpdate::Flag::StreamedDrafts
+	) | rpl::filter([=](const Data::HistoryUpdate &update) {
+		return update.history == _history;
+	}) | rpl::on_next([=] {
+		scheduleRefresh();
+	}, _lifetime);
 }
 
 void SubsectionTabs::refreshAroundMiddle(
@@ -994,11 +1073,22 @@ void SubsectionTabs::refreshSlice() {
 			// Don't show the small indicators for non-visited unread topics.
 			badges.unread = false;
 		}
+		auto replying = false;
+		if (const auto painter = thread->sendActionPainter()) {
+			replying = painter->hasActiveAction();
+		}
+		if (!replying) {
+			if (const auto drafts = _history->streamedDraftsIfExists()) {
+				const auto rootId = topic ? topic->rootId() : MsgId(0);
+				replying = drafts->hasActiveDraft(rootId);
+			}
+		}
 		slice.push_back({
 			.thread = thread,
 			.badges = badges,
 			.iconId = topic ? topic->iconId() : DocumentId(),
 			.name = thread->chatListName(),
+			.replying = replying,
 		});
 	};
 	if (!list) {

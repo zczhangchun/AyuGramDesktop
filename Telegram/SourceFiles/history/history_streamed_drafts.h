@@ -41,6 +41,7 @@ public:
 	void applyStop(uint64 randomId);
 
 	[[nodiscard]] bool stoppableFor(MsgId rootId) const;
+	[[nodiscard]] bool hasActiveDraft(MsgId rootId) const;
 	void requestStop(MsgId rootId);
 
 	[[nodiscard]] bool hasFor(not_null<HistoryItem*> item) const;

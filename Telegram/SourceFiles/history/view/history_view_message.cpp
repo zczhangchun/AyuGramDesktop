@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_cursor_state.h"
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
+#include "history/history_item_text.h"
 #include "history/view/media/history_view_media_generic.h"
 #include "history/view/media/history_view_web_page.h"
 #include "history/view/media/history_view_suggest_decision.h"
@@ -70,7 +71,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_style.h"
 #include "styles/style_dialogs.h"
 #include "styles/style_iv.h"
+#include "styles/style_menu_icons.h"
 #include "styles/style_polls.h"
+
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
@@ -522,6 +527,8 @@ struct Message::RightAction {
 	ClickHandlerPtr link;
 	QPoint lastPoint;
 	std::unique_ptr<SecondRightAction> second;
+	ClickHandlerPtr copyTextLink;
+	ClickHandlerPtr copyShotLink;
 };
 
 struct Message::LinkRipple {
@@ -3436,7 +3443,10 @@ void Message::clickHandlerPressedChanged(
 	}
 	if (!handler) {
 		return;
-	} else if (_rightAction && (handler == _rightAction->link)) {
+	} else if (_rightAction
+		&& ((handler == _rightAction->link)
+			|| (handler == _rightAction->copyTextLink)
+			|| (handler == _rightAction->copyShotLink))) {
 		toggleRightActionRipple(pressed);
 	} else if (_rightAction
 		&& _rightAction->second
@@ -4219,7 +4229,7 @@ TextState Message::textState(
 			}
 		}
 		checkBottomInfoState();
-		if (const auto size = rightActionSize(); size && _rightAction) {
+		if (const auto size = rightActionSize()) {
 			const auto fastShareSkip = std::clamp(
 				(g.height() - size->height()) / 2,
 				0,
@@ -6065,6 +6075,23 @@ bool Message::displayRightActionComments() const {
 		&& !hasBubble();
 }
 
+bool Message::displayQuickCopyActions() const {
+	if (AyuFeatures::MessageShot::isTakingShot()) {
+		return false;
+	}
+	const auto item = data();
+	if (!hasBubble()
+		|| item->isSponsored()
+		|| item->isService()
+		|| item->isEmpty()
+		|| item->isSending()
+		|| item->hasFailed()
+		|| displayRightActionComments()) {
+		return false;
+	}
+	return true;
+}
+
 std::optional<QSize> Message::rightActionSize() const {
 	if (AyuFeatures::MessageShot::isTakingShot()) {
 		return {};
@@ -6080,6 +6107,11 @@ std::optional<QSize> Message::rightActionSize() const {
 					2 * st::historyFastShareBottom + views->repliesSmall.textWidth),
 				st::historyFastShareSize + st::historyFastShareBottom + st::semiboldFont->height)
 			: QSize(st::historyFastShareSize, st::historyFastShareSize);
+	}
+	if (displayQuickCopyActions()) {
+		const auto btn = style::ConvertScale(28);
+		const auto hasThird = displayFastShare() || displayGoToOriginal();
+		return QSize(btn * (hasThird ? 3 : 2), btn);
 	}
 	return data()->isSponsored()
 		? ((_rightAction && _rightAction->second)
@@ -6182,13 +6214,55 @@ void Message::drawRightAction(
 			size->height(),
 			outerWidth);
 		const auto usual = st::historyFastShareSize;
-		if (size->width() == size->height() && size->width() == usual) {
+		if (displayQuickCopyActions()) {
+			p.drawRoundedRect(rect, size->height() / 2., size->height() / 2.);
+		} else if (size->width() == size->height() && size->width() == usual) {
 			p.drawEllipse(rect);
 		} else {
 			p.drawRoundedRect(rect, usual / 2, usual / 2);
 		}
 	}
-	if (displayRightActionComments()) {
+	if (displayQuickCopyActions()) {
+		const auto btn = size->height();
+		const auto fg = st->msgServiceFg()->c;
+		const auto paintSlotIcon = [&](int index, const style::icon &icon) {
+			const auto slotLeft = left + index * btn;
+			icon.paint(
+				p,
+				slotLeft + (btn - icon.width()) / 2,
+				top + (btn - icon.height()) / 2,
+				outerWidth,
+				fg);
+		};
+		paintSlotIcon(0, st::menuIconCopy);
+		paintSlotIcon(1, st::menuIconPhoto);
+		const auto hasThird = (size->width() >= btn * 3);
+		if (hasThird) {
+			const auto &thirdIcon = (displayFastShare()
+				&& !isPinnedContext()
+				&& this->context() != Context::SavedSublist)
+				? st->historyFastShareIcon()
+				: st->historyGoToOriginalIcon();
+			thirdIcon.paintInCenter(p, QRect(left + btn * 2, top, btn, btn));
+		}
+		const auto o = p.opacity();
+		p.setOpacity(o * 0.2);
+		p.fillRect(
+			left + btn,
+			top + style::ConvertScale(6),
+			st::lineWidth,
+			btn - style::ConvertScale(12),
+			st->msgServiceFg());
+		if (hasThird) {
+			p.fillRect(
+				left + btn * 2,
+				top + style::ConvertScale(6),
+				st::lineWidth,
+				btn - style::ConvertScale(12),
+				st->msgServiceFg());
+		}
+		p.setOpacity(o);
+	} else if (displayRightActionComments()) {
 		const auto &icon = st->historyFastCommentsIcon();
 		icon.paint(
 			p,
@@ -6232,17 +6306,107 @@ ClickHandlerPtr Message::rightActionLink(
 		return nullptr;
 	}
 	ensureRightAction();
-	if (!_rightAction->link) {
-		_rightAction->link = prepareRightActionLink();
-	}
 	if (pressPoint) {
 		_rightAction->lastPoint = *pressPoint;
+	}
+	if (displayQuickCopyActions()) {
+		const auto btn = style::ConvertScale(28);
+		const auto hasThird = displayFastShare() || displayGoToOriginal();
+		const auto slot = std::clamp(
+			_rightAction->lastPoint.x() / btn,
+			0,
+			hasThird ? 2 : 1);
+		if (slot == 0) {
+			if (!_rightAction->copyTextLink) {
+				_rightAction->copyTextLink = createCopyTextLink();
+			}
+			return _rightAction->copyTextLink;
+		} else if (slot == 1) {
+			if (!_rightAction->copyShotLink) {
+				_rightAction->copyShotLink = createCopyShotLink();
+			}
+			return _rightAction->copyShotLink;
+		}
+	}
+	if (!_rightAction->link) {
+		_rightAction->link = prepareRightActionLink();
 	}
 	if (_rightAction->second
 		&& (_rightAction->lastPoint.y() > st::historyFastCloseSize)) {
 		return _rightAction->second->link;
 	}
 	return _rightAction->link;
+}
+
+ClickHandlerPtr Message::createCopyTextLink() const {
+	const auto sessionId = data()->history()->session().uniqueId();
+	const auto owner = &data()->history()->owner();
+	const auto itemId = data()->fullId();
+
+	class CopyTextClickHandler final : public LambdaClickHandler {
+	public:
+		using LambdaClickHandler::LambdaClickHandler;
+		QString tooltip() const override {
+			return QString::fromUtf8("复制内容");
+		}
+	};
+
+	return std::make_shared<CopyTextClickHandler>([=](ClickContext context) {
+		const auto controller = ExtractController(context);
+		if (!controller || controller->session().uniqueId() != sessionId) {
+			return;
+		}
+		if (const auto item = owner->message(itemId)) {
+			auto text = HistoryItemText(item);
+			if (!text.expanded.isEmpty()) {
+				TextUtilities::SetClipboardText(std::move(text));
+				controller->showToast(QString::fromUtf8("已复制消息内容"));
+			} else {
+				controller->showToast(QString::fromUtf8("该消息没有可复制的文本"));
+			}
+		}
+	});
+}
+
+ClickHandlerPtr Message::createCopyShotLink() const {
+	const auto sessionId = data()->history()->session().uniqueId();
+	const auto owner = &data()->history()->owner();
+	const auto itemId = data()->fullId();
+
+	class CopyShotClickHandler final : public LambdaClickHandler {
+	public:
+		using LambdaClickHandler::LambdaClickHandler;
+		QString tooltip() const override {
+			return QString::fromUtf8("复制消息卡片截图");
+		}
+	};
+
+	return std::make_shared<CopyShotClickHandler>([=](ClickContext context) {
+		const auto controller = ExtractController(context);
+		if (!controller || controller->session().uniqueId() != sessionId) {
+			return;
+		}
+		if (const auto item = owner->message(itemId)) {
+			const AyuFeatures::MessageShot::ShotConfig config = {
+				.controller = controller,
+				.st = std::make_shared<Ui::ChatStyle>(controller->chatStyle()),
+				.messages = { item },
+			};
+			const auto weak = base::make_weak(controller);
+			AyuFeatures::MessageShot::Make(
+				controller->content(),
+				config,
+				[weak](QImage &image, bool final) {
+					if (!final || image.isNull()) {
+						return;
+					}
+					QGuiApplication::clipboard()->setImage(image);
+					if (const auto strong = weak.get()) {
+						strong->showToast(QString::fromUtf8("已复制消息卡片截图"));
+					}
+				});
+		}
+	});
 }
 
 void Message::ensureRightAction() const {

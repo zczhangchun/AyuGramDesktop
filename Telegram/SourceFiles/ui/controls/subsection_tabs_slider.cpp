@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/subsection_tabs_slider.h"
 
 #include "dialogs/dialogs_three_state_icon.h"
+#include "ui/effects/radial_animation.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/dynamic_image.h"
@@ -19,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_dialogs.h"
 #include "styles/style_filter_icons.h"
 #include "styles/style_layers.h"
+#include "styles/style_widgets.h"
 
 namespace Ui {
 namespace {
@@ -67,6 +69,7 @@ private:
 	}
 
 	void updateSize();
+	void updateReplying();
 	void paintPinnedBackground(QPainter &p, const QRect &bgRect);
 	QPainterPath createClipPath(const QRect &rect) const;
 	[[nodiscard]] const QPainterPath &cachedClipPath(const QRect &rect);
@@ -79,6 +82,7 @@ private:
 	QPainterPath _clipPathCache;
 	QRect _clipPathRect;
 	bool _clipPathValid = false;
+	std::unique_ptr<Ui::InfiniteRadialAnimation> _replying;
 
 };
 
@@ -101,6 +105,7 @@ private:
 			: Ui::RippleButton::prepareRippleMask();
 	}
 	void updateSize();
+	void updateReplying();
 	void paintPinnedBackground(QPainter &p, const QRect &bgRect);
 	QPainterPath createClipPath(const QRect &rect) const;
 	[[nodiscard]] const QPainterPath &cachedClipPath(const QRect &rect);
@@ -112,6 +117,7 @@ private:
 	QPainterPath _clipPathCache;
 	QRect _clipPathRect;
 	bool _clipPathValid = false;
+	std::unique_ptr<Ui::InfiniteRadialAnimation> _replying;
 
 };
 
@@ -123,17 +129,32 @@ VerticalButton::VerticalButton(
 , _st(st::chatTabsVertical)
 , _text(_st.nameStyle, _data.text, kDefaultTextOptions, _st.nameWidth)
 , _roundRect(st::boxRadius, st::windowBgOver) {
+	updateReplying();
 	updateSize();
 }
 
 VerticalButton::~VerticalButton() {
-	if (_subscribed) {
+	if (_subscribed && _data.userpic) {
 		_data.userpic->subscribeToUpdates(nullptr);
+	}
+}
+
+void VerticalButton::updateReplying() {
+	if (_data.replying) {
+		if (!_replying) {
+			_replying = std::make_unique<Ui::InfiniteRadialAnimation>(
+				[=] { update(); },
+				st::defaultInfiniteRadialAnimation);
+			_replying->start(st::defaultInfiniteRadialAnimation.linearPeriod);
+		}
+	} else {
+		_replying = nullptr;
 	}
 }
 
 void VerticalButton::dataUpdatedHook() {
 	_text.setMarkedText(_st.nameStyle, _data.text, kDefaultTextOptions);
+	updateReplying();
 	updateSize();
 }
 
@@ -160,9 +181,7 @@ void VerticalButton::invalidateCache() {
 }
 
 void VerticalButton::updateSize() {
-	resize(_st.width, _st.baseHeight + std::min(
-		_st.nameStyle.font->height * kMaxNameLines,
-		_text.countHeight(_st.nameWidth, true)));
+	resize(_st.width, _st.baseHeight);
 	_clipPathValid = false;
 }
 
@@ -212,72 +231,92 @@ const QPainterPath &VerticalButton::cachedClipPath(const QRect &rect) {
 void VerticalButton::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 
-	const auto active = _delegate->buttonActive(this);
+	const auto active = std::clamp(_delegate->buttonActive(this), 0., 1.);
 	const auto color = anim::color(
 		_st.rippleBg,
 		_st.rippleBgActive,
 		active);
 
-	if (isPinned()) {
-		const auto bgRect = rect()
-			- QMargins(_backgroundMargin, 0, _backgroundMargin, 0);
-		if (isFirstPinned() || isLastPinned()) {
-			p.setClipPath(cachedClipPath(bgRect));
-		}
-		paintPinnedBackground(p, bgRect);
-		paintRipple(p, QPoint(_backgroundMargin, 0), &color);
-	} else {
+	const auto marginX = style::ConvertScale(6);
+	const auto marginY = style::ConvertScale(2);
+	const auto pillRect = rect().marginsRemoved(
+		QMargins(marginX, marginY, marginX, marginY));
+	const auto radius = style::ConvertScale(8);
+
+	if (active > 0. || isOver() || isPinned()) {
+		PainterHighQualityEnabler hq(p);
+		const auto o = p.opacity();
+		const auto alpha = (active > 0.)
+			? (0.2 + 0.8 * active)
+			: isOver()
+			? 0.55
+			: 0.35;
+		p.setOpacity(o * alpha);
+		p.setPen(Qt::NoPen);
+		p.setBrush(st::windowBgOver);
+		p.drawRoundedRect(pillRect, radius, radius);
+		p.setOpacity(o);
+	}
+	{
+		QPainterPath clip;
+		clip.addRoundedRect(pillRect, radius, radius);
+		p.save();
+		p.setClipPath(clip);
 		paintRipple(p, QPoint(0, 0), &color);
+		p.restore();
 	}
-
-	if (!_subscribed) {
-		_subscribed = true;
-		_data.userpic->subscribeToUpdates([=] { update(); });
-	}
-	const auto &image = _data.userpic->image(_st.userpicSize);
-	const auto userpicLeft = (width() - _st.userpicSize) / 2;
-	p.drawImage(userpicLeft, _st.userpicTop, image);
-	p.setPen(anim::pen(_st.nameFg, _st.nameFgActive, active));
-
-	const auto textLeft = (width() - _st.nameWidth) / 2;
-	_text.draw(p, {
-		.position = QPoint(textLeft, _st.nameTop),
-		.outerWidth = width(),
-		.availableWidth = _st.nameWidth,
-		.align = style::al_top,
-		.paused = _delegate->buttonPaused(),
-		.elisionLines = kMaxNameLines,
-	});
 
 	const auto &state = _data.badges;
-	const auto top = _st.userpicTop / 2;
-	auto right = width() - textLeft;
-	UnreadBadgeStyle st;
-	if (state.unread) {
-		st.muted = state.unreadMuted;
-		const auto counter = FormatUnreadCounter(
-			state.unreadCounter,
-			state.mention || state.reaction,
-			true);
-		const auto badge = PaintUnreadBadge(p, counter, right, top, st);
-		right -= badge.width() + st.padding;
-	}
-	if (state.mention || state.reaction) {
-		const auto muted = state.mention
-			? state.mentionMuted
-			: state.reactionMuted;
-		const auto &icon = state.mention
-			? (muted
-				? st::dialogsUnreadMentionMuted.icon
-				: st::dialogsUnreadMention.icon)
-			: (muted
-				? st::dialogsUnreadReactionMuted.icon
-				: st::dialogsUnreadReaction.icon);
-		icon.paint(p, right - icon.width(), top, width());
-		right -= icon.width() + st::dialogsUnreadPadding;
-	}
-	if (isPinned() && isFirstPinned()) {
-		PaintPinnedIcon(p, width(), _backgroundMargin);
+	const auto hasUnread = state.unread
+		|| (state.unreadCounter > 0)
+		|| state.mention
+		|| state.reaction;
+	const auto hasIndicator = _data.replying || hasUnread;
+	const auto padLeft = style::ConvertScale(10);
+	const auto padRight = hasIndicator
+		? style::ConvertScale(26)
+		: style::ConvertScale(10);
+	const auto textLeft = pillRect.left() + padLeft;
+	const auto availableWidth = std::max(
+		0,
+		pillRect.width() - padLeft - padRight);
+	const auto textTop = (height() - _st.nameStyle.font->height) / 2;
+
+	p.setPen(anim::pen(_st.nameFg, _st.nameFgActive, active));
+	_text.draw(p, {
+		.position = QPoint(textLeft, textTop),
+		.outerWidth = width(),
+		.availableWidth = availableWidth,
+		.align = style::al_topleft,
+		.paused = _delegate->buttonPaused(),
+		.elisionLines = 1,
+	});
+
+	if (hasIndicator) {
+		const auto cx = pillRect.right() - style::ConvertScale(12);
+		const auto cy = height() / 2;
+		PainterHighQualityEnabler hq(p);
+		if (_data.replying && _replying) {
+			const auto d = style::ConvertScale(13);
+			const auto r = d / 2;
+			Ui::InfiniteRadialAnimation::Draw(
+				p,
+				_replying->computeState(),
+				QPoint(cx - r, cy - r),
+				QSize(d, d),
+				width(),
+				st::windowSubTextFg,
+				style::ConvertScale(2));
+		} else if (hasUnread) {
+			const auto dotSize = style::ConvertScale(8);
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::dialogsUnreadBg);
+			p.drawEllipse(QRectF(
+				cx - dotSize / 2.,
+				cy - dotSize / 2.,
+				dotSize,
+				dotSize));
+		}
 	}
 }
 
@@ -292,28 +331,30 @@ HorizontalButton::HorizontalButton(
 	dataUpdatedHook();
 }
 
+void HorizontalButton::updateReplying() {
+	if (_data.replying) {
+		if (!_replying) {
+			_replying = std::make_unique<Ui::InfiniteRadialAnimation>(
+				[=] { update(); },
+				st::defaultInfiniteRadialAnimation);
+			_replying->start(st::defaultInfiniteRadialAnimation.linearPeriod);
+		}
+	} else {
+		_replying = nullptr;
+	}
+}
+
 void HorizontalButton::updateSize() {
 	auto width = _st.strictSkip + _text.maxWidth();
 
 	const auto &state = _data.badges;
-	UnreadBadgeStyle st;
-	if (state.unread) {
-		const auto counter = FormatUnreadCounter(
-			state.unreadCounter,
-			false,
-			false);
-		const auto badge = CountUnreadBadgeSize(counter, st);
-		width += badge.width() + st.padding;
-	}
-	if (state.mention || state.reaction) {
-		st.sizeId = state.mention
-			? UnreadBadgeSize::Dialogs
-			: UnreadBadgeSize::ReactionInDialogs;
-		st.padding = 0;
-		st.textTop = 0;
-		const auto counter = QString();
-		const auto badge = CountUnreadBadgeSize(counter, st);
-		width += badge.width() + st.padding + st::dialogsUnreadPadding;
+	const auto hasIndicator = _data.replying
+		|| state.unread
+		|| (state.unreadCounter > 0)
+		|| state.mention
+		|| state.reaction;
+	if (hasIndicator) {
+		width += style::ConvertScale(18);
 	}
 	resize(width, _st.height);
 	_clipPathValid = false;
@@ -372,6 +413,7 @@ void HorizontalButton::dataUpdatedHook() {
 		_data.text,
 		kDefaultTextOptions,
 		context);
+	updateReplying();
 	updateSize();
 }
 
@@ -426,32 +468,36 @@ void HorizontalButton::paintEvent(QPaintEvent *e) {
 		.paused = _delegate->buttonPaused(),
 	});
 
-	auto right = width() - _st.strictSkip + (_st.strictSkip / 2);
-	UnreadBadgeStyle st;
 	const auto &state = _data.badges;
-	const auto badgeTop = (height() - st.size) / 2;
-	if (state.unread) {
-		st.muted = state.unreadMuted;
-		const auto counter = FormatUnreadCounter(
-			state.unreadCounter,
-			false,
-			false);
-		const auto badge = PaintUnreadBadge(p, counter, right, badgeTop, st);
-		right -= badge.width() + st.padding;
-	}
-	if (state.mention || state.reaction) {
-		const auto muted = state.mention
-			? state.mentionMuted
-			: state.reactionMuted;
-		const auto &icon = state.mention
-			? (muted
-				? st::dialogsUnreadMentionMuted.icon
-				: st::dialogsUnreadMention.icon)
-			: (muted
-				? st::dialogsUnreadReactionMuted.icon
-				: st::dialogsUnreadReaction.icon);
-		icon.paint(p, right - icon.width(), badgeTop, width());
-		right -= icon.width() + st::dialogsUnreadPadding;
+	const auto hasUnread = state.unread
+		|| (state.unreadCounter > 0)
+		|| state.mention
+		|| state.reaction;
+	if (_data.replying || hasUnread) {
+		const auto cx = width() - (_st.strictSkip / 2) - style::ConvertScale(6);
+		const auto cy = height() / 2;
+		PainterHighQualityEnabler hq(p);
+		if (_data.replying && _replying) {
+			const auto d = style::ConvertScale(12);
+			const auto r = d / 2;
+			Ui::InfiniteRadialAnimation::Draw(
+				p,
+				_replying->computeState(),
+				QPoint(cx - r, cy - r),
+				QSize(d, d),
+				width(),
+				st::windowSubTextFg,
+				style::ConvertScale(2));
+		} else if (hasUnread) {
+			const auto dotSize = style::ConvertScale(7);
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::dialogsUnreadBg);
+			p.drawEllipse(QRectF(
+				cx - dotSize / 2.,
+				cy - dotSize / 2.,
+				dotSize,
+				dotSize));
+		}
 	}
 
 	if (isPinned() && isFirstPinned()) {
@@ -563,6 +609,9 @@ void SubsectionSlider::setupBar() {
 			_vertical ? size.height() : thickness);
 	}, _bar->lifetime());
 	_bar->paintRequest() | rpl::on_next([=](QRect clip) {
+		if (_vertical) {
+			return;
+		}
 		const auto start = -_barSt.stroke / 2;
 		const auto currentRange = getCurrentActiveRange();
 		const auto from = currentRange.from + _barSt.skip;

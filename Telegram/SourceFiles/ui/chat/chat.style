@@ -1239,16 +1239,16 @@ chatTabsVertical: ChatTabsVertical {
 	barRadius: 4px;
 	barFg: sliderBgActive;
 	nameStyle: TextStyle(defaultTextStyle) {
-		font: font(10px);
+		font: font(13px);
 	}
-	nameWidth: 54px;
-	nameTop: 42px;
-	nameFg: windowSubTextFg;
-	nameFgActive: lightButtonFg;
+	nameWidth: 152px;
+	nameTop: 8px;
+	nameFg: windowFg;
+	nameFgActive: windowBoldFg;
 	userpicTop: 8px;
 	userpicSize: 28px;
-	baseHeight: 50px;
-	width: 64px;
+	baseHeight: 34px;
+	width: 196px;
 	ripple: defaultRippleAnimation;
 	rippleBg: windowBgOver;
 	rippleBgActive: lightButtonBgOver;

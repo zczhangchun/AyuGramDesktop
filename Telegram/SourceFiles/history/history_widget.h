@@ -134,6 +134,7 @@ class CharactersLimitLabel;
 class PhotoEditSpoilerManager;
 class ComposeAiButton;
 class ComposeTooltipManager;
+class InlineImagesStrip;
 class RichDraftPreview;
 using AiTooltipManager = ComposeTooltipManager;
 struct VoiceToSend;
@@ -959,6 +960,7 @@ private:
 	std::shared_ptr<Ui::ChatStyle> _fieldChatStyle;
 	bool _cmdStartShown = false;
 	object_ptr<Ui::InputField> _field;
+	std::unique_ptr<HistoryView::Controls::InlineImagesStrip> _inlineImages;
 	std::unique_ptr<HistoryView::Controls::RichDraftPreview> _richDraftPreview;
 	base::unique_qptr<Ui::RpWidget> _fieldDisabled;
 	std::unique_ptr<Ui::RpWidget> _sendRestriction;

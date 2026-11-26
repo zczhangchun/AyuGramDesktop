@@ -106,6 +106,7 @@ enum class SendProgressType;
 } // namespace Api
 
 namespace HistoryView::Controls {
+class InlineImagesStrip;
 class RichDraftPreview;
 class VoiceRecordBar;
 class TTLButton;
@@ -295,6 +296,11 @@ public:
 	[[nodiscard]] TextWithTags getTextWithAppliedMarkdown() const;
 	[[nodiscard]] Data::WebPageDraft webPageDraft() const;
 	[[nodiscard]] std::shared_ptr<const Iv::RichPage> shownRichMessage() const;
+	bool tryAddInlineImages(Ui::PreparedList &list);
+	[[nodiscard]] bool hasInlineImages() const;
+	[[nodiscard]] std::shared_ptr<Ui::PreparedBundle> takeInlineImagesBundle(
+		TextWithTags &&caption);
+	void clearInlineImages();
 	void setText(const TextWithTags &text);
 	void selectAllFieldText();
 	void clear(bool keepReply = false);
@@ -575,6 +581,7 @@ private:
 	QPointer<QWidget> _pasteToastParent;
 	std::shared_ptr<QMimeData> _pendingRichPaste;
 	const not_null<Ui::InputField*> _field;
+	std::unique_ptr<Controls::InlineImagesStrip> _inlineImages;
 	std::unique_ptr<Controls::RichDraftPreview> _richDraftPreview;
 	base::unique_qptr<Ui::RpWidget> _fieldDisabled;
 	Ui::IconButton * const _botCommandStart = nullptr;
