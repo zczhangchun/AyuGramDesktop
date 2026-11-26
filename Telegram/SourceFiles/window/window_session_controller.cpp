@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_text_entities.h"
 #include "boxes/peers/add_bot_to_chat_box.h"
 #include "boxes/peers/community_box.h"
+#include "boxes/peers/edit_forum_topic_box.h"
 #include "boxes/peers/edit_peer_info_box.h"
 #include "boxes/peers/replace_boost_box.h"
 #include "boxes/add_contact_box.h"
@@ -2008,6 +2009,111 @@ void SessionController::setupShortcuts() {
 				} else {
 					app->domain().maybeActivate(account);
 				}
+				return true;
+			});
+		}
+
+		request->check(C::DeleteCurrentChat, 1) && request->handle([=] {
+			const auto active = activeChatCurrent();
+			if (const auto topic = active.topic()) {
+				if (topic->canDelete()) {
+					Window::PeerMenuDeleteTopicWithConfirmation(this, topic);
+					return true;
+				}
+				return false;
+			} else if (const auto sublist = active.sublist()) {
+				Window::DeleteSublistHandler(this, sublist)();
+				return true;
+			} else if (const auto peer = active.peer()) {
+				Window::DeleteAndLeaveHandler(this, peer)();
+				return true;
+			}
+			return false;
+		});
+
+		const auto activeTopic = activeChatCurrent().topic();
+		if (activeTopic && activeTopic->canEdit() && !activeTopic->creating()) {
+			request->check(C::TopicRename, 2) && request->handle([=] {
+				show(Box(
+					EditForumTopicBox,
+					this,
+					activeTopic->history(),
+					activeTopic->rootId()));
+				return true;
+			});
+		}
+
+		const auto activeForum = [&]() -> Data::Forum* {
+			if (const auto history = activeChatCurrent().owningHistory()) {
+				if (const auto forum = history->peer->forum()) {
+					return forum;
+				}
+			}
+			return _shownForum.current();
+		}();
+		if (activeForum && activeForum->peer()->canCreateTopics()) {
+			request->check(C::TopicCreate, 2) && request->handle([=] {
+				if (activeForum->bot()) {
+					if (const auto topic = activeForum->reserveNewBotTopic()) {
+						auto params = SectionShow();
+						params.way = SectionShow::Way::ClearStack;
+						params.animated = anim::type::instant;
+						showThread(topic, ShowAtUnreadMsgId, params);
+						return true;
+					}
+					return false;
+				}
+				show(Box(NewForumTopicBox, this, activeForum->history()));
+				return true;
+			});
+		}
+
+		if (activeForum) {
+			request->check(C::TopicRecentReplied, 2) && request->handle([=] {
+				const auto currentTopic = activeChatCurrent().topic();
+				auto bestUnread = (Data::ForumTopic*)nullptr;
+				auto bestUnreadTime = TimeId(0);
+				auto bestIncoming = (Data::ForumTopic*)nullptr;
+				auto bestIncomingTime = TimeId(0);
+				auto bestAny = (Data::ForumTopic*)nullptr;
+				auto bestAnyTime = TimeId(0);
+				const auto &rows = activeForum->topicsList()->indexed()->all();
+				for (const auto &row : rows) {
+					const auto thread = row->thread();
+					const auto topic = thread ? thread->asTopic() : nullptr;
+					if (!topic || topic == currentTopic || topic->creating()) {
+						continue;
+					}
+					const auto msg = topic->lastMessage();
+					const auto t = msg
+						? msg->date()
+						: topic->adjustedChatListTimeId();
+					const auto unread = topic->chatListBadgesState().unreadCounter;
+					if (unread > 0 && (!bestUnread || t > bestUnreadTime)) {
+						bestUnread = topic;
+						bestUnreadTime = t;
+					}
+					if (msg && !msg->out() && (!bestIncoming || t > bestIncomingTime)) {
+						bestIncoming = topic;
+						bestIncomingTime = t;
+					}
+					if (!bestAny || t > bestAnyTime) {
+						bestAny = topic;
+						bestAnyTime = t;
+					}
+				}
+				const auto target = bestUnread
+					? bestUnread
+					: bestIncoming
+					? bestIncoming
+					: bestAny;
+				if (!target) {
+					return false;
+				}
+				auto params = SectionShow();
+				params.way = SectionShow::Way::ClearStack;
+				params.animated = anim::type::instant;
+				showThread(target, ShowAtUnreadMsgId, params);
 				return true;
 			});
 		}

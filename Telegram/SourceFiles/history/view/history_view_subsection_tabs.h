@@ -87,6 +87,7 @@ private:
 	};
 
 	void track();
+	void setupShortcuts();
 	void setupHorizontal(not_null<QWidget*> parent, bool bottom);
 	void setupVertical(not_null<QWidget*> parent);
 	void toggleModes();

@@ -101,6 +101,14 @@ const auto CommandByName = base::flat_map<QString, Command>{
 	{ u"pinned_chat6"_q                  , Command::ChatPinned6 },
 	{ u"pinned_chat7"_q                  , Command::ChatPinned7 },
 	{ u"pinned_chat8"_q                  , Command::ChatPinned8 },
+	{ u"pinned_chat9"_q                  , Command::ChatPinned9 },
+
+	{ u"topic_rename"_q                  , Command::TopicRename },
+	{ u"topic_create"_q                  , Command::TopicCreate },
+	{ u"topic_recent_replied"_q          , Command::TopicRecentReplied },
+	{ u"delete_current_chat"_q           , Command::DeleteCurrentChat },
+	{ u"toggle_chats_list"_q             , Command::ToggleChatsList },
+	{ u"cycle_subsection_tabs_mode"_q    , Command::CycleSubsectionTabsMode },
 
 	{ u"previous_folder"_q               , Command::FolderPrevious },
 	{ u"next_folder"_q                   , Command::FolderNext },
@@ -498,8 +506,11 @@ void Manager::fillDefaults() {
 
 	set(u"ctrl+pgdown"_q             , Command::ChatNext);
 	set(u"alt+down"_q                , Command::ChatNext);
+	set(u"ctrl+down"_q               , Command::ChatNext);
+	set(u"ctrl+n"_q                  , Command::ChatNext);
 	set(u"ctrl+pgup"_q               , Command::ChatPrevious);
 	set(u"alt+up"_q                  , Command::ChatPrevious);
+	set(u"ctrl+up"_q                 , Command::ChatPrevious);
 
 	set(u"ctrl+alt+home"_q           , Command::ChatFirst);
 	set(u"ctrl+alt+end"_q            , Command::ChatLast);
@@ -518,6 +529,7 @@ void Manager::fillDefaults() {
 	set(u"ctrl+6"_q                  , Command::ChatPinned6);
 	set(u"ctrl+7"_q                  , Command::ChatPinned7);
 	set(u"ctrl+8"_q                  , Command::ChatPinned8);
+	set(u"ctrl+9"_q                  , Command::ChatPinned9);
 
 	auto &&folders = ranges::views::zip(
 		kShowFolder,
@@ -536,11 +548,18 @@ void Manager::fillDefaults() {
 	set(u"ctrl+j"_q                  , Command::ShowContacts);
 
 	set(u"ctrl+r"_q                  , Command::ReadChat);
+	set(u"ctrl+r"_q                  , Command::TopicRename);
+	set(u"ctrl+t"_q                  , Command::TopicCreate);
+	set(u"ctrl+`"_q                  , Command::TopicRecentReplied);
+	set(u"ctrl+~"_q                  , Command::TopicRecentReplied);
+	set(u"ctrl+shift+backspace"_q    , Command::DeleteCurrentChat);
+	set(u"ctrl+b"_q                  , Command::ToggleChatsList);
+	set(u"ctrl+shift+l"_q            , Command::CycleSubsectionTabsMode);
 
 	set(u"ctrl+\\"_q                 , Command::ShowChatMenu);
 	set(u"ctrl+]"_q                  , Command::ShowChatPreview);
 
-	set(u"ctrl+r"_q                  , Command::RecordVoice);
+	set(u"ctrl+e"_q                  , Command::RecordVoice);
 
 	_defaults = keysCurrents();
 }

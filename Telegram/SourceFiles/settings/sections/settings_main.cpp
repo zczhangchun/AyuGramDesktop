@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_main.h"
+#include "settings/sections/settings_shortcuts.h"
 
 #include "settings/settings_common_session.h"
 
@@ -428,6 +429,13 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.targetSection = ChatId(),
 		.icon = { &st::menuIconChatBubble },
 		.keywords = { u"themes"_q, u"appearance"_q, u"stickers"_q },
+	});
+
+	builder.addSectionButton({
+		.title = tr::lng_settings_shortcuts(),
+		.targetSection = ShortcutsId(),
+		.icon = { &st::menuIconShortcut },
+		.keywords = { u"shortcuts"_q, u"keyboard"_q, u"hotkeys"_q },
 	});
 
 	{ // Folders

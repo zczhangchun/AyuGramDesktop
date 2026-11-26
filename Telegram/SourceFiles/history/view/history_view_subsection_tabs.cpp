@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "base/qt/qt_key_modifiers.h"
+#include "core/shortcuts.h"
 #include "core/ui_integration.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
@@ -39,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/shadow.h"
+#include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
@@ -64,6 +66,7 @@ SubsectionTabs::SubsectionTabs(
 	track();
 	refreshSlice();
 	setup(parent);
+	setupShortcuts();
 
 	session().data().pinnedDialogsOrderUpdated() | rpl::on_next([=] {
 		_refreshed.fire({});
@@ -82,6 +85,95 @@ SubsectionTabs::~SubsectionTabs() {
 	delete base::take(_vertical);
 	delete base::take(_bottom);
 	delete base::take(_shadow);
+}
+
+void SubsectionTabs::setupShortcuts() {
+	Shortcuts::Requests(
+	) | rpl::filter([=] {
+		const auto widget = activeWidget();
+		return widget
+			&& widget->isVisible()
+			&& widget->isActiveWindow()
+			&& !_controller->isLayerShown()
+			&& !_controller->window().locked();
+	}) | rpl::on_next([=](not_null<Shortcuts::Request*> request) {
+		using C = Shortcuts::Command;
+
+		const auto showTab = [=](not_null<Data::Thread*> thread) {
+			auto params = Window::SectionShow();
+			params.way = Window::SectionShow::Way::ClearStack;
+			params.animated = anim::type::instant;
+			_controller->showThread(thread, ShowAtUnreadMsgId, params);
+			return true;
+		};
+
+		const auto forum = _history->peer->forum();
+		const auto monoforum = _history->peer->monoforum();
+		const auto list = forum
+			? forum->topicsList().get()
+			: monoforum
+			? monoforum->chatsList().get()
+			: nullptr;
+
+		request->check(C::CycleSubsectionTabsMode, 1) && request->handle([=] {
+			toggleModes();
+			return true;
+		});
+
+		if (!list) {
+			return;
+		}
+		const auto &rows = list->indexed()->all();
+		auto threads = std::vector<not_null<Data::Thread*>>();
+		threads.reserve(rows.size() + 1);
+		threads.push_back(_history);
+		for (const auto &row : rows) {
+			if (const auto thread = row->thread()) {
+				threads.push_back(thread);
+			}
+		}
+		const auto activeIt = ranges::find(threads, _active);
+		const auto activePos = (activeIt != end(threads))
+			? int(activeIt - begin(threads))
+			: -1;
+
+		if (activePos > 0) {
+			request->check(C::ChatPrevious, 1) && request->handle([=] {
+				return showTab(threads[activePos - 1]);
+			});
+		}
+		if (activePos >= 0 && activePos + 1 < int(threads.size())) {
+			request->check(C::ChatNext, 1) && request->handle([=] {
+				return showTab(threads[activePos + 1]);
+			});
+		} else if (activePos < 0 && !threads.empty()) {
+			request->check(C::ChatNext, 1) && request->handle([=] {
+				return showTab(threads.front());
+			});
+		}
+
+		static const auto kSlots = {
+			C::ChatPinned1,
+			C::ChatPinned2,
+			C::ChatPinned3,
+			C::ChatPinned4,
+			C::ChatPinned5,
+			C::ChatPinned6,
+			C::ChatPinned7,
+			C::ChatPinned8,
+			C::ChatPinned9,
+		};
+		auto slotIndex = 0;
+		for (const auto command : kSlots) {
+			if (slotIndex + 1 < int(threads.size())) {
+				const auto thread = threads[slotIndex + 1];
+				request->check(command, 1) && request->handle([=] {
+					return showTab(thread);
+				});
+			}
+			++slotIndex;
+		}
+	}, _lifetime);
 }
 
 void SubsectionTabs::setup(not_null<Ui::RpWidget*> parent) {

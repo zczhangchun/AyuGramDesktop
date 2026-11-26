@@ -42,6 +42,14 @@ enum class Command {
 	ChatPinned6,
 	ChatPinned7,
 	ChatPinned8,
+	ChatPinned9,
+
+	TopicRename,
+	TopicCreate,
+	TopicRecentReplied,
+	DeleteCurrentChat,
+	ToggleChatsList,
+	CycleSubsectionTabsMode,
 
 	ShowAccount1,
 	ShowAccount2,

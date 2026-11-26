@@ -254,6 +254,8 @@ private:
 		-> std::shared_ptr<Window::SectionMemento>;
 
 	void setupConnectingWidget();
+	void setupShortcuts();
+	void toggleDialogsHidden();
 	void createPlayer();
 	void playerHeightUpdated();
 
@@ -345,6 +347,7 @@ private:
 
 	int _dialogsWidth = 0;
 	int _thirdColumnWidth = 0;
+	bool _dialogsHidden = false;
 	Ui::Animations::Simple _a_dialogsWidth;
 
 	const base::unique_qptr<Dialogs::Widget> _dialogs;

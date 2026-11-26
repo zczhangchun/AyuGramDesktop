@@ -1,0 +1,167 @@
+name: Build Custom AyuGram macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "Target architecture"
+        required: false
+        default: "arm64"
+        type: choice
+        options:
+          - arm64
+          - x86_64
+      release_tag:
+        description: "GitHub Release tag"
+        required: false
+        default: "v7.2.9-custom-mac"
+        type: string
+  push:
+    branches:
+      - custom-mac
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (${{ inputs.arch || 'arm64' }})
+    runs-on: macos-15
+    timeout-minutes: 360
+
+    env:
+      TARGET_ARCH: ${{ inputs.arch || 'arm64' }}
+      RELEASE_TAG: ${{ inputs.release_tag || 'v7.2.9-custom-mac' }}
+      PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+
+    steps:
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /Library/Developer/CoreSimulator/Volumes/* 2>/dev/null || true
+          sudo rm -rf /Users/runner/Library/Android/sdk 2>/dev/null || true
+          sudo rm -rf /usr/local/share/dotnet 2>/dev/null || true
+          df -h
+
+      - name: Set repository name
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> "$GITHUB_ENV"
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          path: ${{ env.REPO_NAME }}
+
+      - name: Install build dependencies
+        run: |
+          for pkg in automake libtool meson nasm ninja pkg-config cmake wget gnu-tar; do
+            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+          done
+          sudo mdutil -a -i off || true
+          if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          fi
+          xcodebuild -version
+
+      - name: Restore Libraries cache
+        id: cache-libs
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: ${{ runner.os }}-ayu-libs-${{ hashFiles(format('{0}/{1}', env.REPO_NAME, env.PREPARE_PATH)) }}
+          restore-keys: ${{ runner.os }}-ayu-libs-
+
+      - name: Prepare Libraries
+        run: |
+          ./$REPO_NAME/Telegram/build/prepare/mac.sh silent
+
+      - name: Generate stub DesktopPrivate
+        run: |
+          mkdir -p DesktopPrivate
+          random_key() {
+            printf -- '-----BEGIN RSA PRIVATE KEY-----\\n%s\\n-----END RSA PRIVATE KEY-----\\n' \
+              "$(head -c 96 /dev/urandom | base64 | tr -d '\n')"
+          }
+          printf 'const char *PrivateKey = "%s";\nconst char *PrivateBetaKey = "%s";\n' \
+            "$(random_key)" "$(random_key)" > DesktopPrivate/packer_private.h
+          printf 'static const char *AlphaPrivateKey = "%s";\n' \
+            "$(random_key)" > DesktopPrivate/alpha_private.h
+
+      - name: Prune intermediate library artifacts
+        run: |
+          find Libraries '(' '(' ! '(' -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -perm +111 ')' -type f ')' -o -empty ')' -delete
+          df -h
+
+      - name: Save Libraries cache
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}
+
+      - name: Configure and build AyuGram
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          cd "$REPO_NAME/Telegram"
+          API_ID="${API_ID:-2040}"
+          API_HASH="${API_HASH:-b18441a1ff607e10a989891a5462e627}"
+          defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+          ./configure.sh \
+            -D CMAKE_CONFIGURATION_TYPES=Release \
+            -D CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -D CMAKE_OSX_ARCHITECTURES="$TARGET_ARCH" \
+            -D DESKTOP_APP_MAC_ARCH="$TARGET_ARCH" \
+            -D TDESKTOP_API_ID="$API_ID" \
+            -D TDESKTOP_API_HASH="$API_HASH" \
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+          cmake --build ../out --config Release --parallel
+
+      - name: Package DMG and ZIP
+        run: |
+          cd "$REPO_NAME/out/Release"
+          APP_BUNDLE=$(ls -d *.app | head -n 1)
+          echo "Built bundle: $APP_BUNDLE"
+          if [ -z "$APP_BUNDLE" ]; then
+            echo "::error::No .app bundle found in out/Release"
+            exit 1
+          fi
+          codesign --force --deep --sign - "$APP_BUNDLE" || true
+          OUT_BASE="AyuGram-7.2.9-custom-macOS-${TARGET_ARCH}"
+          mkdir -p dist dmg-root
+          cp -R "$APP_BUNDLE" dmg-root/
+          ln -s /Applications dmg-root/Applications
+          hdiutil create \
+            -volname "AyuGram Custom 7.2.9" \
+            -srcfolder dmg-root \
+            -ov -format UDZO \
+            "dist/${OUT_BASE}.dmg"
+          (cd dmg-root && ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "../dist/${OUT_BASE}.zip")
+          ls -lh dist/
+
+      - name: Upload Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ayugram-custom-macos-${{ env.TARGET_ARCH }}
+          path: ${{ env.REPO_NAME }}/out/Release/dist/*
+          retention-days: 30
+
+      - name: Publish GitHub Release (direct HTTP download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$REPO_NAME"
+          FILES=$(ls out/Release/dist/*)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" $FILES --clobber
+          else
+            gh release create "$RELEASE_TAG" $FILES \
+              --title "AyuGram Desktop 7.2.9 Custom macOS (${TARGET_ARCH})" \
+              --notes "Custom macOS build with topic rename, Cmd+1~9/N/Up/Down/~ navigation, Cmd+T new topic, Cmd+R rename topic, Cmd+E voice record, Shift+Cmd+Backspace delete chat/topic, Cmd+B toggle left sidebar, Shift+Cmd+L cycle topic bar position, and Preferences -> Keyboard Shortcuts."
+          fi

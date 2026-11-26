@@ -292,6 +292,7 @@ MainWidget::MainWidget(
 	if (_dialogs) {
 		setupConnectingWidget();
 	}
+	setupShortcuts();
 
 	_history->cancelRequests(
 	) | rpl::on_next([=] {
@@ -2618,14 +2619,19 @@ void MainWidget::showAll() {
 			_dialogs->hide();
 		}
 	} else {
+		const auto hideDialogs = _dialogsHidden && isMainSectionShown();
 		if (_sideShadow) {
-			_sideShadow->show();
+			_sideShadow->setVisible(!hideDialogs);
 		}
 		if (_hider) {
 			_hider->show();
 		}
 		if (_dialogs) {
-			_dialogs->showFast();
+			if (hideDialogs) {
+				_dialogs->hide();
+			} else {
+				_dialogs->showFast();
+			}
 		}
 		if (_mainSection) {
 			_mainSection->show();
@@ -2719,7 +2725,10 @@ void MainWidget::updateControlsGeometry() {
 		_thirdShadow.destroy();
 	}
 	const auto mainSectionTop = getMainSectionTop();
-	auto dialogsWidth = _dialogs
+	const auto hideDialogs = _dialogsHidden
+		&& isMainSectionShown()
+		&& !isOneColumn();
+	auto dialogsWidth = (_dialogs && !hideDialogs)
 		? int(base::SafeRound(_a_dialogsWidth.value(_dialogsWidth)))
 		: isOneColumn()
 		? width()
@@ -2764,17 +2773,27 @@ void MainWidget::updateControlsGeometry() {
 		const auto shadowTop = _controller->window().verticalShadowTop();
 		const auto shadowHeight = height() - shadowTop;
 		if (_dialogs) {
-			accumulate_min(
-				dialogsWidth,
-				width() - st::columnMinimalWidthMain);
-			_dialogs->setGeometryToLeft(0, 0, dialogsWidth, height());
+			if (dialogsWidth > 0) {
+				accumulate_min(
+					dialogsWidth,
+					width() - st::columnMinimalWidthMain);
+				_dialogs->showFast();
+				_dialogs->setGeometryToLeft(0, 0, dialogsWidth, height());
+			} else {
+				_dialogs->hide();
+			}
 		}
 		if (_sideShadow) {
-			_sideShadow->setGeometryToLeft(
-				dialogsWidth,
-				shadowTop,
-				st::lineWidth,
-				shadowHeight);
+			if (dialogsWidth > 0) {
+				_sideShadow->show();
+				_sideShadow->setGeometryToLeft(
+					dialogsWidth,
+					shadowTop,
+					st::lineWidth,
+					shadowHeight);
+			} else {
+				_sideShadow->hide();
+			}
 		}
 		if (_thirdShadow) {
 			_thirdShadow->setGeometryToLeft(
@@ -2844,7 +2863,7 @@ void MainWidget::destroyThirdSection() {
 }
 
 void MainWidget::refreshResizeAreas() {
-	if (!isOneColumn() && _dialogs) {
+	if (!isOneColumn() && _dialogs && _dialogsWidth > 0) {
 		ensureFirstColumnResizeAreaCreated();
 		_firstColumnResizeArea->setGeometryToLeft(
 			_history->x(),
@@ -3213,13 +3232,43 @@ void MainWidget::updateWindowAdaptiveLayout() {
 	auto useSmallColumnWidth = !isOneColumn()
 		&& !dialogsWidthRatio
 		&& !_controller->chatsForceDisplayWide();
-	_dialogsWidth = !_dialogs
+	const auto hideDialogs = _dialogsHidden
+		&& isMainSectionShown()
+		&& !isOneColumn();
+	_dialogsWidth = (!_dialogs || hideDialogs)
 		? 0
 		: useSmallColumnWidth
 		? _controller->dialogsSmallColumnWidth()
 		: layout.dialogsWidth;
 	_thirdColumnWidth = layout.thirdWidth;
 	_controller->adaptive().setWindowLayout(layout.windowLayout);
+}
+
+void MainWidget::setupShortcuts() {
+	Shortcuts::Requests(
+	) | rpl::filter([=] {
+		return _dialogs
+			&& !isOneColumn()
+			&& isMainSectionShown()
+			&& isActiveWindow()
+			&& !_controller->isLayerShown()
+			&& !_controller->window().locked();
+	}) | rpl::on_next([=](not_null<Shortcuts::Request*> request) {
+		request->check(
+			Shortcuts::Command::ToggleChatsList,
+			1
+		) && request->handle([=] {
+			toggleDialogsHidden();
+			return true;
+		});
+	}, lifetime());
+}
+
+void MainWidget::toggleDialogsHidden() {
+	_dialogsHidden = !_dialogsHidden;
+	_a_dialogsWidth.stop();
+	updateWindowAdaptiveLayout();
+	updateControlsGeometry();
 }
 
 int MainWidget::backgroundFromY() const {
